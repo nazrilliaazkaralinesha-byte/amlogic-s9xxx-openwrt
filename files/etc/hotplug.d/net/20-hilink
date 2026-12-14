@@ -1,0 +1,13 @@
+#!/bin/sh
+[ "$ACTION" = "add" ] || exit 0
+case "$DEVICENAME" in eth0|lo|br-lan) exit 0 ;; esac
+[ -d "/sys/class/net/$DEVICENAME/device" ] || exit 0
+uci -q get network.wan >/dev/null && exit 0
+uci set network.wan=interface
+uci set network.wan.proto='dhcp'
+uci set network.wan.device="$DEVICENAME"
+uci set network.wan.metric='5'
+uci commit network
+uci set firewall.@zone[1].network='wan wan6'
+uci commit firewall
+/etc/init.d/network reload
