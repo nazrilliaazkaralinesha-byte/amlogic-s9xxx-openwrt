@@ -1,0 +1,16 @@
+#!/bin/sh
+# LAN jadi DHCP client supaya STB langsung muncul di jaringan rumah
+uci set network.lan.proto='dhcp'
+uci set network.lan.device='eth0'
+uci set network.lan.metric='20'
+uci -q delete network.lan.ipaddr
+uci -q delete network.lan.netmask
+uci set system.@system[0].hostname='stb-tunnel'
+uci commit network
+uci commit system
+
+chmod +x /root/bug/bugctl /root/bug/watchdog.sh /etc/init.d/bugwatch
+/etc/init.d/ttyd enable; /etc/init.d/ttyd start
+/etc/init.d/dropbear enable; /etc/init.d/dropbear start
+/etc/init.d/bugwatch enable
+exit 0
