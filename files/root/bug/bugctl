@@ -1,0 +1,59 @@
+#!/bin/sh
+. /root/bug/lib.sh
+
+hunt(){
+  dom=$1; out=$BUGDIR/cand/$dom
+  mkdir -p $BUGDIR/cand
+  curl -s -m 90 "https://crt.sh/?q=%25.$dom&output=json" \
+  | jsonfilter -e '@[*].name_value' 2>/dev/null \
+  | tr ' ' '\n' | tr -d '\r' | sed 's/^\*\.//' | grep -Ev '^$|_' \
+  | sort -u > "$out.raw"
+  while read -r h; do
+    nslookup "$h" >/dev/null 2>&1 && echo "$h"
+  done < "$out.raw" | sort -u > "$out.live"
+  log "hunt $dom -> $(wc -l < "$out.live")"
+  wc -l < "$out.live"
+}
+
+test(){
+  h=$1
+  nslookup "$h" >/dev/null 2>&1 || { echo "$h unresolved"; return 1; }
+  timeout 30 tomato-tunnel test --host "$SRV_HOST" --port "$SRV_PORT" \
+    --sni "$h" --mode "$MODE" --user "$SRV_USER" --pass "$SRV_PASS" \
+    >/dev/null 2>&1 || { echo "$h dead"; return 1; }
+  before=$(hl_quota)
+  curl -s -m 60 -o /dev/null "http://speed.cloudflare.com/__down?bytes=1048576" \
+    || { echo "$h nodata"; return 1; }
+  sleep 45
+  after=$(hl_quota)
+  d=$((after - before))
+  if [ "$d" -lt 200000 ]; then
+    echo "$h OK delta=$d"; echo "$h" >> "$BUGDIR/good.raw"
+  else
+    echo "$h BERKUOTA delta=$d"
+  fi
+}
+
+use(){
+  h=$1
+  uci set tomato-tunnel.auto=account
+  uci set tomato-tunnel.auto.enabled='1'
+  uci set tomato-tunnel.auto.host="$SRV_HOST"
+  uci set tomato-tunnel.auto.port="$SRV_PORT"
+  uci set tomato-tunnel.auto.user="$SRV_USER"
+  uci set tomato-tunnel.auto.pass="$SRV_PASS"
+  uci set tomato-tunnel.auto.sni="$h"
+  uci set tomato-tunnel.auto.mode="$MODE"
+  uci commit tomato-tunnel
+  echo "$h" > "$BUGDIR/current"
+  /etc/init.d/tomato-tunnel restart
+}
+
+case "$1" in
+  hunt) hunt "$2" ;;
+  test) test "$2" ;;
+  testall) sort -u "$BUGDIR/good.raw" | while read -r h; do test "$h"; done ;;
+  sortgood) sort -u "$BUGDIR/good.raw" > "$BUGDIR/good" ;;
+  use) use "$2" ;;
+  *) echo "bugctl hunt <domain> | test <host> | testall | sortgood | use <host>" ;;
+esac
